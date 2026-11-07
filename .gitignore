@@ -49,7 +49,7 @@ application-private.*
 # Generated files and local data
 node_modules/
 dist/
-build/
+/build/
 target/
 unpackage/
 coverage/
