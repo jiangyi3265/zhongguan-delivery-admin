@@ -26,6 +26,8 @@ import Layout from '@/layout'
 
 // 公共路由
 export const constantRoutes = [
+  { path: '/warehouse-partner', component: () => import('@/views/qicai/partner.vue'), hidden: true, meta: { title: '前置仓合作方' } },
+  { path: '/courier-workbench', component: () => import('@/views/qicai/courier.vue'), hidden: true, meta: { title: '配送员工作台' } },
   {
     path: '/redirect',
     component: Layout,
@@ -61,6 +63,7 @@ export const constantRoutes = [
       { path: 'orders', component: () => import('@/views/qicai/index.vue'), name: 'QicaiOrders', meta: { title: '订单管理', icon: 'list', section: 'orders' } },
       { path: 'deliveries', component: () => import('@/views/qicai/index.vue'), name: 'QicaiDeliveries', meta: { title: '配送调度', icon: 'guide', section: 'deliveries' } },
       { path: 'coupons', component: () => import('@/views/qicai/index.vue'), name: 'QicaiCoupons', meta: { title: '优惠券', icon: 'money', section: 'coupons' } },
+      { path: 'commissions', component: () => import('@/views/qicai/commissions.vue'), name: 'QicaiCommissions', meta: { title: '分成统计', icon: 'chart', noCache: true } },
       { path: 'reconciliation', component: () => import('@/views/qicai/reconciliation.vue'), name: 'QicaiReconciliation', meta: { title: '资金对账', icon: 'money', noCache: true } },
       { path: 'notices', component: () => import('@/views/qicai/notices.vue'), name: 'QicaiNotices', meta: { title: '订单消息', icon: 'message', noCache: true } }
     ]

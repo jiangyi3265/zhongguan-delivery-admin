@@ -19,6 +19,16 @@ import Sidebar from './components/Sidebar/index.vue'
 import { AppMain, Navbar, Settings, TagsView } from './components'
 import useAppStore from '@/store/modules/app'
 import useSettingsStore from '@/store/modules/settings'
+import useUserStore from '@/store/modules/user'
+import { getToken } from '@/utils/auth'
+import request from '@/utils/request'
+import { useSessionKeepAlive } from '@/utils/sessionKeepAlive'
+
+const user = useUserStore()
+useSessionKeepAlive(
+  () => user.token === getToken() ? user.token : '',
+  token => request({ url: '/session/keepalive', method: 'get', qicaiSilent: true, expectedSessionToken: token })
+)
 
 const settingsStore = useSettingsStore()
 const theme = computed(() => settingsStore.theme)

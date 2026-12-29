@@ -57,6 +57,10 @@
           <router-link class="link-type" :to="'/register'">立即注册</router-link>
         </div>
       </el-form-item>
+      <div class="workbench-links">
+        <router-link to="/courier-workbench" class="link-type">配送员登录 →</router-link>
+        <router-link to="/warehouse-partner" class="link-type">前置仓合作方登录 →</router-link>
+      </div>
     </el-form>
     <!--  底部  -->
     <div class="el-login-footer">
@@ -70,6 +74,7 @@ import { getCodeImg } from "@/api/login"
 import Cookies from "js-cookie"
 import useUserStore from '@/store/modules/user'
 import defaultSettings from '@/settings'
+import { checkAdminUpdate } from '@/utils/adminUpdate'
 
 const title = import.meta.env.VITE_APP_TITLE
 const footerContent = defaultSettings.footerContent
@@ -98,14 +103,17 @@ const loading = ref(false)
 const captchaEnabled = ref(true)
 // 注册开关
 const register = ref(false)
-const redirect = ref(undefined)
-
-watch(route, (newRoute) => {
-    redirect.value = newRoute.query && newRoute.query.redirect
-}, { immediate: true })
+const captchaRefreshing = ref(false)
+let captchaExpiresAt = 0, captchaTimer, captchaSequence = 0, disposed = false
+function refreshExpiredCaptcha() {
+  if (!document.hidden && !loading.value && captchaEnabled.value && captchaExpiresAt && Date.now() >= captchaExpiresAt) getCode()
+}
+onMounted(() => { captchaTimer = setInterval(refreshExpiredCaptcha, 15000); document.addEventListener('visibilitychange', refreshExpiredCaptcha) })
+onBeforeUnmount(() => { disposed = true; captchaSequence++; clearInterval(captchaTimer); document.removeEventListener('visibilitychange', refreshExpiredCaptcha) })
 
 function handleLogin() {
-  if (loading.value) return
+  if (loading.value || captchaRefreshing.value) return
+  if (captchaEnabled.value && (!loginForm.value.uuid || !captchaExpiresAt || Date.now() >= captchaExpiresAt)) { getCode(); proxy.$modal.msgWarning('验证码已过期，已刷新，请重新填写'); return }
   proxy.$refs.loginRef.validate(valid => {
     if (valid) {
       loading.value = true
@@ -121,14 +129,10 @@ function handleLogin() {
       }
       // 调用action的登录方法
       userStore.login(loginForm.value).then(() => {
-        const query = route.query
-        const otherQueryParams = Object.keys(query).reduce((acc, cur) => {
-          if (cur !== "redirect" && cur !== 'expired') {
-            acc[cur] = query[cur]
-          }
-          return acc
-        }, {})
-        router.push({ path: redirect.value || "/", query: otherQueryParams })
+        const { redirect, expired, ...extraQuery } = route.query
+        const internalPath = typeof redirect === 'string' && /^\/(?!\/)[^\\\t\r\n]*$/.test(redirect)
+        const target = router.resolve(internalPath ? redirect : '/')
+        router.push({ path: target.path, query: { ...extraQuery, ...target.query }, hash: target.hash }).then(() => checkAdminUpdate())
       }).catch(() => {
         loading.value = false
         // 重新获取验证码
@@ -141,13 +145,19 @@ function handleLogin() {
 }
 
 function getCode() {
-  getCodeImg().then(res => {
+  if (captchaRefreshing.value || loading.value) return
+  captchaRefreshing.value = true
+  const sequence = ++captchaSequence
+  return getCodeImg().then(res => {
+    if (disposed || sequence !== captchaSequence) return
     captchaEnabled.value = res.captchaEnabled === undefined ? true : res.captchaEnabled
     if (captchaEnabled.value) {
       codeUrl.value = "data:image/gif;base64," + res.img
       loginForm.value.uuid = res.uuid
+      loginForm.value.code = ''
+      captchaExpiresAt = Date.now() + Math.max(10, (Number(res.expiresIn) || 120) - 5) * 1000
     }
-  })
+  }).catch(() => { loginForm.value.uuid = ''; captchaExpiresAt = Date.now() + 15000 }).finally(() => { captchaRefreshing.value = false })
 }
 
 function getCookie() {
@@ -181,6 +191,7 @@ getCookie()
   color: #707070;
 }
 
+.workbench-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding-bottom: 14px; }
 .login-form {
   border-radius: 6px;
   background: #ffffff;

@@ -130,6 +130,13 @@ service.interceptors.response.use(res => {
   error => {
     if (error.qicaiSessionChanged || stale(error.config)) return Promise.reject(sessionChanged())
     if (error.response?.status === 401) return unauthorized(error.config, error.response?.data?.msg)
+    // A tab resuming after sleep can lose its first connection. Retry reads once;
+    // never repeat an order, assignment, payment or other write automatically.
+    const config = error.config
+    if (config?.method === 'get' && config.url?.startsWith('/qicai/') && !config.qicaiReadRetried &&
+        (error.code === 'ECONNABORTED' || error.code === 'ERR_NETWORK' || error.response?.status === 504)) {
+      return service({ ...config, qicaiReadRetried: true, timeout: Math.max(config.timeout || 10000, 15000) })
+    }
     console.log('err' + error)
     let { message } = error
     const detail = error.response?.data?.msg
@@ -137,7 +144,7 @@ service.interceptors.response.use(res => {
     if (message == "Network Error") {
       message = "后端接口连接异常"
     } else if (message.includes("timeout")) {
-      message = "系统接口请求超时"
+      message = "网络响应超时，请稍后重试；提交类操作请先刷新核对结果"
     } else if (message.includes("Request failed with status code")) {
       message = "系统接口" + message.slice(-3) + "异常"
     }

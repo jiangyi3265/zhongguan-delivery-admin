@@ -1,15 +1,37 @@
 <template>
   <div class="warehouse-manager">
-    <aside class="warehouse-list">
-      <el-button type="primary" :disabled="saving" @click="edit()">新增前置仓</el-button><el-button :loading="loading" @click="load">刷新</el-button>
-      <p v-if="loadError" role="alert">{{ loadError }}</p><p v-else-if="!loading && !points.length" class="hint">尚未录入仓点。新增并启用后，个人下单须选择收货前置仓；暂无启用仓点时沿用收货地址。</p>
-      <button v-for="point in points" :key="point.id" class="warehouse-entry" :class="{ selected: form.id === point.id }" :disabled="saving" @click="edit(point)"><strong>{{ point.name }}</strong><span>{{ point.address }}</span><small>{{ point.status === 'ACTIVE' ? '已启用' : '已停用' }}</small></button>
-    </aside>
-    <el-form class="warehouse-form" label-position="top" :disabled="saving" @submit.prevent="save">
+    <div v-show="!editing">
+      <div class="warehouse-actions">
+        <el-button type="primary" :disabled="saving" @click="edit()">新增前置仓</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
+      <p v-if="loadError" role="alert">{{ loadError }}</p>
+      <WarehouseGroups v-model="district" :key="listVersion" v-loading="loading" :rows="points" mode="manage" v-slot="{ rows }">
+        <el-table :data="rows" empty-text="暂无匹配仓点" class="warehouse-list" @row-click="edit">
+          <el-table-column label="仓点名称 / 地址" min-width="190">
+            <template #default="{ row }"><strong>{{ row.name }}</strong><div class="hint">{{ row.address }}</div></template>
+          </el-table-column>
+          <el-table-column label="营业时间" prop="openingHours" min-width="130" />
+          <el-table-column label="状态" width="92">
+            <template #default="{ row }"><el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{ row.status === 'ACTIVE' ? '已启用' : '已停用' }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="操作" width="68" fixed="right">
+            <template #default="{ row }"><el-button link type="primary" @click.stop="edit(row)">编辑</el-button></template>
+          </el-table-column>
+        </el-table>
+      </WarehouseGroups>
+    </div>
+    <el-form v-if="editing" class="warehouse-form" label-position="top" :disabled="saving" @submit.prevent="save">
+      <el-button link type="primary" @click="back">← {{ district ? '返回仓点' : '返回区县' }}</el-button>
       <h2>{{ form.id ? '编辑前置仓' : '新增前置仓' }}</h2>
       <el-alert v-if="conflict" title="仓点已被修改，请刷新列表并重新选择仓点后保存。当前输入已保留。" type="warning" :closable="false" />
       <el-form-item label="仓点名称" required><el-input v-model="form.name" maxlength="80" placeholder="例如：城南收货仓" /></el-form-item>
       <el-form-item label="详细地址" required><el-input v-model="form.address" maxlength="255" placeholder="城市、街道、门牌号及取货位置" /></el-form-item>
+      <el-form-item label="所属区县">
+        <el-autocomplete v-model="form.district" :fetch-suggestions="suggestDistricts" clearable maxlength="40"
+          :placeholder="detected ? '自动识别为' + detected : '例如：成华区'" />
+        <div class="hint district-hint">留空时{{ detected ? '按地址或名称归入「' + detected + '」' : '归入「未分区」' }}。手动填写可调整分组，不影响配送地址。</div>
+      </el-form-item>
       <section class="coordinate-import" aria-label="高德坐标回填">
         <div class="coordinate-import-heading"><strong>用高德查找商家位置</strong><el-link :href="AMAP_PICKER_URL" target="_blank" rel="noopener noreferrer" type="primary">打开高德坐标拾取器 ↗</el-link></div>
         <p class="hint">在高德搜索商家或地址，点选实际位置并复制坐标，再粘贴到下方。顺序为经度、纬度。</p>
@@ -29,17 +51,47 @@
   </div>
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createWarehouseMap } from '@/utils/warehouseMap'
 import { AMAP_PICKER_URL, parseAmapCoordinates } from '@/utils/warehouseCoordinates'
 import * as api from '@/api/qicai'
-const empty = () => ({ name: '', address: '', latitude: undefined, longitude: undefined, openingHours: '', sortOrder: 0, status: 'INACTIVE', coordinateSystem: 'GCJ-02' })
+import WarehouseGroups from './WarehouseGroups.vue'
+import { detectDistrict, districtOf, unassigned } from './warehouseDistrict'
+const emit = defineEmits(['changed'])
+const district = ref(null), editing = ref(false), listVersion = ref(0)
+const empty = () => ({ district: '', name: '', address: '', latitude: undefined, longitude: undefined, openingHours: '', sortOrder: 0, status: 'INACTIVE', coordinateSystem: 'GCJ-02' })
 const form = reactive(empty()), points = ref([]), loading = ref(false), saving = ref(false), conflict = ref(false), loadError = ref(''), mapState = ref('loading'), mapElement = ref(null)
 const validPosition = computed(() => Number.isFinite(form.latitude) && Number.isFinite(form.longitude))
 const coordinateText = ref(''), coordinateError = ref('')
 let alive = true, readSequence = 0, map, observer
-function edit(point) { if (saving.value) return; conflict.value = false; coordinateText.value = ''; coordinateError.value = ''; Object.keys(form).forEach(k => delete form[k]); Object.assign(form, empty(), point || {}); showPosition() }
+const detected = computed(() => detectDistrict(form))
+function suggestDistricts(text, done) {
+  const labels = [...new Set(points.value.map(districtOf))]
+  done(labels.filter(name => name !== unassigned && name.includes(text.trim())).map(value => ({ value })))
+}
+async function edit(point) {
+  if (saving.value) return
+  conflict.value = false
+  coordinateText.value = ''
+  coordinateError.value = ''
+  Object.keys(form).forEach(key => delete form[key])
+  Object.assign(form, empty(), point || {})
+  form.district = point ? point.district || '' : (district.value === unassigned ? '' : district.value || '')
+  editing.value = true
+  await nextTick()
+  if (!alive || !mapElement.value) return
+  initMap()
+  observer = new ResizeObserver(() => map?.resize())
+  observer.observe(mapElement.value)
+}
+function back() {
+  observer?.disconnect()
+  map?.destroy()
+  map = null
+  editing.value = false
+  if (conflict.value) load()
+}
 function applyCoordinates() {
   if (saving.value) return
   coordinateError.value = ''
@@ -66,15 +118,21 @@ async function save() {
   if (saving.value || conflict.value) return
   if (!form.name.trim() || !form.address.trim() || !validPosition.value) return ElMessage.warning('请填写仓点名称、详细地址并选择地图位置')
   saving.value = true
-  try { const response = form.id ? await api.updateForwardWarehouse(form.id, { ...form }) : await api.createForwardWarehouse({ ...form }); if (!alive) return; Object.assign(form, response.data); ElMessage.success('仓点已保存'); await load() }
+  try {
+    const response = form.id ? await api.updateForwardWarehouse(form.id, { ...form }) : await api.createForwardWarehouse({ ...form })
+    if (!alive) return
+    const updated = response.data
+    district.value = districtOf(updated)
+    listVersion.value++
+    ElMessage.success('仓点已保存')
+    back()
+    emit('changed')
+    await load()
+  }
   catch (e) { if (alive && e?.response?.status === 409) conflict.value = true; if (!e?.qicaiHandled && alive) ElMessage.error(e.message || '保存失败，请重试') }
   finally { if (alive) saving.value = false }
 }
-onMounted(() => {
-  load()
-  initMap()
-  observer = new ResizeObserver(() => map?.resize()); observer.observe(mapElement.value)
-})
+onMounted(load)
 onBeforeUnmount(() => { alive = false; readSequence++; observer?.disconnect(); map?.destroy(); map = null })
 </script>
 <style scoped>
@@ -87,5 +145,10 @@ onBeforeUnmount(() => { alive = false; readSequence++; observer?.disconnect(); m
 .coordinate-error { margin:10px 0 0; color:#b8453a; font-size:13px; line-height:1.6; }
 @media(max-width:600px) { .coordinate-import-controls { flex-direction:column; align-items:stretch; } }
 .map-status { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px; color:#69645e; font-size:13px; }
-.warehouse-manager { display:grid; grid-template-columns:220px minmax(0,1fr); gap:28px; }.warehouse-list { border-right:1px solid #e4ddd4; padding-right:16px; }.warehouse-entry { display:flex; flex-direction:column; gap:8px; width:100%; padding:16px 12px; margin-top:14px; text-align:left; background:#faf7f1; color:#39352f; border:1px solid #e4ddd4; border-radius:8px; cursor:pointer; overflow-wrap:anywhere; }.warehouse-entry.selected { border-color:#445939; background:#edf0e7; }.warehouse-entry span,.warehouse-entry small { font-size:13px; color:#6d6a63; }.warehouse-form h2 { margin:0 0 24px; font-size:22px; }.hint { color:#69645e; font-size:13px; line-height:1.7; }.warehouse-map { width:100%; height:320px; border:1px solid #d9d4cb; margin:16px 0; z-index:0; }.coordinate-fields { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }.coordinate-fields :deep(.el-input-number) { width:185px; } @media(max-width:800px) { .warehouse-manager { grid-template-columns:1fr; }.warehouse-list { border-right:0; }.warehouse-map { height:280px; } }
+.warehouse-actions { display: flex; align-items: center; }
+.warehouse-list :deep(.el-table__row) { cursor: pointer; }
+.warehouse-form { max-width: 860px; margin: auto; }
+.warehouse-form h2 { margin: 18px 0 24px; font-size: 22px; }
+.district-hint { flex-basis: 100%; margin-top: 4px; }
+.hint { color:#69645e; font-size:13px; line-height:1.7; }.warehouse-map { width:100%; height:320px; border:1px solid #d9d4cb; margin:16px 0; z-index:0; }.coordinate-fields { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }.coordinate-fields :deep(.el-input-number) { width:185px; } @media(max-width:800px) { .warehouse-map { height:280px; } }
 </style>
